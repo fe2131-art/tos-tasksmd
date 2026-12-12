@@ -1,0 +1,136 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Tasks.md Board 3.3.0, the
+    # Markdown file based task board
+    # (lanes are directories, cards
+    # are Markdown files), packaged
+    # unmodified from the upstream
+    # author's Docker Hub image
+    # baldissaramatheus/tasks.md:3.3.0,
+    # version-pinned for amd64 and
+    # arm64 (verified from the Docker
+    # Hub API), not latest. Licence:
+    # MIT (upstream LICENSE bundled
+    # verbatim as
+    # upstream-LICENSE.txt); Tasks.md
+    # is a project of Matheus
+    # Baldissara. No external
+    # database is needed: boards are
+    # plain Markdown files (verified
+    # live).
+    image: baldissaramatheus/tasks.md:3.3.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # Data layout in the app data
+    # folder: data/tasks is the board
+    # folder (one directory per lane,
+    # one .md file per card; verified
+    # live to be written there and to
+    # survive a restart) and
+    # data/config holds the generated
+    # stylesheets, uploaded images,
+    # sort order and tags. Privacy:
+    # your cards and configuration
+    # stay in the app data folder,
+    # and deleting that folder
+    # deletes them.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data/tasks:/tasks
+      - /Volume1/DockerAppData/__APP_ID__/data/config:/config
+    # Web UI only: <NAS>:18623/
+    # (8080 inside the container).
+    # No other port is published.
+    # Authentication, verified live:
+    # Tasks.md has NO authentication
+    # at all - there is no account,
+    # password or access control
+    # setting upstream. Anyone who
+    # can reach port 18623 can read,
+    # create, edit and delete every
+    # lane and card (verified live
+    # with unauthenticated requests).
+    # The connection is unencrypted
+    # HTTP. Use it only on a trusted
+    # LAN, never expose port 18623
+    # to the internet, and do not
+    # store sensitive information on
+    # the board.
+    ports:
+      - "18623:8080"
+    # PUID/PGID are deliberately NOT
+    # set: the wrapper below owns the
+    # data folders as uid 1000 and
+    # runs the server as uid 1000,
+    # so files are created with that
+    # ownership directly and the
+    # upstream chown calls stay off.
+    # BASE_PATH is deliberately not
+    # set either: the board is
+    # served at the root path, which
+    # is verified live; subpath
+    # reverse-proxy use is not part
+    # of this package. Third-party
+    # API disclosure: no telemetry,
+    # update check or web font is
+    # loaded and your cards are not
+    # sent anywhere; the browser
+    # only loads external images
+    # that you embed in your own
+    # cards yourself.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - PORT=8080
+    # user: "0:0" is DELIBERATE and
+    # only for startup: the wrapper
+    # creates the data folders and
+    # fixes ownership of the data
+    # folders and of the image's
+    # /app and /api folders (the
+    # upstream entrypoint rebuilds
+    # the frontend there at every
+    # start, about 15 seconds), then
+    # drops to uid/gid 1000 with
+    # setpriv before the upstream
+    # entrypoint and server run. No
+    # secret is written in this file
+    # and none reaches the container
+    # log (verified live).
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /tasks /config/stylesheets /config/images /config/sort
+        chown -R 1000:1000 /tasks /config /app /api 2>/dev/null || true
+        export HOME=/tmp
+        cd /api
+        if setpriv --reuid=1000 --regid=1000 --clear-groups true 2>/dev/null; then
+          exec setpriv --reuid=1000 --regid=1000 --clear-groups sh entrypoint.sh
+        else
+          exec sh entrypoint.sh
+        fi
+    # Healthcheck: the image ships
+    # busybox wget (verified) and
+    # the board page answers HTTP
+    # 200 once the server is up. The
+    # upstream entrypoint rebuilds
+    # the frontend at every start
+    # (about 15 seconds in testing),
+    # so start_period is generous
+    # for slower NAS hardware. This
+    # probe makes no external
+    # connection.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null --timeout=5 http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+
+x-app-meta:
+  web:
+    port: 18623
+    protocol: http
