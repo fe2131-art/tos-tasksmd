@@ -31,7 +31,10 @@ services:
     # survive a restart) and
     # data/config holds the generated
     # stylesheets, uploaded images,
-    # sort order and tags. Privacy:
+    # sort order and tags. data/app-static
+    # holds the built frontend and
+    # data/vite-cache holds the vite
+    # build cache. Privacy:
     # your cards and configuration
     # stay in the app data folder,
     # and deleting that folder
@@ -39,6 +42,8 @@ services:
     volumes:
       - /Volume1/DockerAppData/__APP_ID__/data/tasks:/tasks
       - /Volume1/DockerAppData/__APP_ID__/data/config:/config
+      - /Volume1/DockerAppData/__APP_ID__/data/app-static:/app/static
+      - /Volume1/DockerAppData/__APP_ID__/data/vite-cache:/app/node_modules/.vite
     # Web UI only: <NAS>:18623/
     # (8080 inside the container).
     # No other port is published.
@@ -60,10 +65,11 @@ services:
     ports:
       - "18623:8080"
     # PUID/PGID are deliberately NOT
-    # set: the wrapper below owns the
-    # data folders as uid 1000 and
-    # runs the server as uid 1000,
-    # so files are created with that
+    # set: the wrapper below builds
+    # the frontend into the app data
+    # folder (/app/static) and runs
+    # the server as uid 1000, so
+    # files are created with that
     # ownership directly and the
     # upstream chown calls stay off.
     # BASE_PATH is deliberately not
@@ -82,44 +88,46 @@ services:
     environment:
       - TZ=${TZ:-Asia/Shanghai}
       - PORT=8080
-    # user: "0:0" is DELIBERATE and
-    # only for startup: the wrapper
-    # creates the data folders and
-    # fixes ownership of the data
-    # folders and of the image's
-    # /app and /api folders (the
-    # upstream entrypoint rebuilds
-    # the frontend there at every
-    # start, about 15 seconds), then
-    # drops to uid/gid 1000 with
-    # setpriv before the upstream
-    # entrypoint and server run. No
+    # Non-root (V1 rectification):
+    # the wrapper builds the
+    # frontend into bind-mounted
+    # folders in the app data folder
+    # and starts the server directly
+    # as uid 1000 (the upstream
+    # entrypoint is bypassed; it
+    # rebuilds the frontend at every
+    # start, about 15 seconds). No
     # secret is written in this file
     # and none reaches the container
     # log (verified live).
-    user: "0:0"
+    user: "1000:1000"
     entrypoint:
       - /bin/sh
       - -c
       - |
         set -e
-        mkdir -p /tasks /config/stylesheets /config/images /config/sort
-        chown -R 1000:1000 /tasks /config /app /api 2>/dev/null || true
-        export HOME=/tmp
-        cd /api
-        if setpriv --reuid=1000 --regid=1000 --clear-groups true 2>/dev/null; then
-          exec setpriv --reuid=1000 --regid=1000 --clear-groups sh entrypoint.sh
-        else
-          exec sh entrypoint.sh
+        mkdir -p /tasks /config/stylesheets /config/images /config/sort /app/static /app/node_modules/.vite
+        if [ ! -f /config/stylesheets/custom.css ]; then
+          echo "@import url(/stylesheets/color-themes/adwaita.css)" > /config/stylesheets/custom.css
         fi
+        export HOME=/tmp
+        cd /app
+        npm run build -- --base=/ --outDir /app/static
+        rm -f /app/static/stylesheets/custom.css
+        awk '{gsub("@import url\\((.*)/stylesheets/color-themes/","@import url(/stylesheets/color-themes/")}1' /config/stylesheets/custom.css > /tmp/temp.css && mv /tmp/temp.css /config/stylesheets/custom.css
+        cp -r /config/stylesheets/. /app/static/stylesheets/
+        cp -r /app/static/stylesheets/. /config/stylesheets/
+        cd /app
+        CONFIG_DIR=/config TASKS_DIR=/tasks exec node /api/server.js
     # Healthcheck: the image ships
     # busybox wget (verified) and
     # the board page answers HTTP
     # 200 once the server is up. The
-    # upstream entrypoint rebuilds
-    # the frontend at every start
-    # (about 15 seconds in testing),
-    # so start_period is generous
+    # wrapper rebuilds the frontend
+    # into the app data folder at
+    # every start (about 15 seconds
+    # in testing), so start_period
+    # is generous
     # for slower NAS hardware. This
     # probe makes no external
     # connection.
